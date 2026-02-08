@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>TacticalAnalysis.ir | Pro xT Tool v3.7</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root { --bg: #0b0e14; --card: #161b22; --accent: #58a6ff; --pitch-line: rgba(255, 255, 255, 0.25); }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: white; display: flex; flex-direction: column; align-items: center; padding: 20px; margin: 0; }
+        .header { text-align: center; margin-bottom: 20px; }
+        .header h1 { margin: 0; color: var(--accent); font-size: 28px; }
+        .creator { color: #f8e71c; font-weight: bold; }
+        .main-layout { display: grid; grid-template-columns: 320px 840px; gap: 20px; max-width: 1200px; }
+        .sidebar { background: var(--card); padding: 20px; border-radius: 12px; border: 1px solid #30363d; height: fit-content; }
+        input, select, button { width: 100%; padding: 12px; margin: 5px 0; border-radius: 6px; border: 1px solid #30363d; background: #0d1117; color: white; box-sizing: border-box; font-size: 14px; }
+        button { background: #238636; border: none; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        button:hover { filter: brightness(1.2); }
+        .btn-img { background: #d29922; color: black; margin-top: 10px; }
+        .btn-heatmap { background: #e67e22; color: white; }
+        .btn-excel { background: #58a6ff; color: white; }
+        .pitch-container { position: relative; width: 840px; height: 560px; background: #0d1117; border: 2px solid var(--pitch-line); border-radius: 4px; overflow: hidden; }
+        #grid-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: repeat(8, 1fr); z-index: 5; }
+        .cell { border: 0.1px solid rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: center; font-size: 10px; color: rgba(255,255,255,0.25); cursor: crosshair; transition: 0.2s; user-select: none; }
+        .cell:hover { background: rgba(255, 255, 255, 0.1); color: white; }
+        .active-start { border: 2px solid #f8e71c !important; background: rgba(248, 231, 28, 0.2) !important; }
+        canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+        #drawCanvas { z-index: 10; }
+        .instruction-box { padding: 10px; background: #1c2128; color: #58a6ff; font-size: 13px; border-radius: 6px; margin: 10px 0; border-left: 4px solid #58a6ff; }
+        #statsBox { margin-top: 20px; background: #0d1117; padding: 10px; border-radius: 6px; font-size: 14px; color: #8b949e; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>xT Calculator | TacticalAnalysis.ir</h1>
+    <p>Professional Event Analysis | <span class="creator">Created by: @SamNopasand</span></p>
+</div>
+
+<div class="main-layout">
+    <div class="sidebar">
+        <label>1. Roster</label>
+        <input type="text" id="pName" placeholder="Player Name...">
+        <button onclick="addPlayer()">Add Player</button>
+        <hr style="border: 0.5px solid #333; margin: 15px 0;">
+        <label>2. Active Analysis</label>
+        <select id="playerList" onchange="redrawAll()">
+            <option value="">-- Select Player --</option>
+        </select>
+        <div id="status" class="instruction-box">Step 1: Click start of pass</div>
+        
+        <button class="btn-img" onclick="downloadImage('pass')">Download Pass Map (PNG)</button>
+        <button class="btn-heatmap" onclick="downloadImage('pass_loc')">Passing Location (Heatmap)</button>
+        <button class="btn-heatmap" style="background:#c0392b" onclick="downloadImage('recv_loc')">Receiving Location (Heatmap)</button>
+        <button class="btn-excel" onclick="exportMultiSheetExcel()">Export Excel (Tactical Report)</button>
+        
+        <div id="statsBox">Select player to begin.</div>
+    </div>
+
+    <div class="pitch-container">
+        <svg id="pitchSVG" width="100%" height="100%" style="position:absolute; opacity: 0.4; pointer-events: none;">
+            <line x1="50%" y1="0" x2="50%" y2="100%" stroke="white" stroke-width="2"/>
+            <circle cx="50%" cy="50%" r="60" fill="none" stroke="white" stroke-width="2"/>
+            <rect x="0" y="25%" width="12%" height="50%" fill="none" stroke="white" stroke-width="2"/>
+            <rect x="88%" y="25%" width="12%" height="50%" fill="none" stroke="white" stroke-width="2"/>
+        </svg>
+        <div id="grid-layer"></div>
+        <canvas id="drawCanvas" width="840" height="560"></canvas>
+    </div>
+</div>
+
+<script>
+    const xTMatrix = [
+        [0.00638, 0.00779, 0.00844, 0.00977, 0.01126, 0.01248, 0.01473, 0.01745, 0.02122, 0.02756, 0.03485, 0.03792],
+        [0.00750, 0.00870, 0.00942, 0.01057, 0.01214, 0.01384, 0.01613, 0.01870, 0.02401, 0.02953, 0.04069, 0.04647],
+        [0.00840, 0.00944, 0.01047, 0.01135, 0.01262, 0.01445, 0.01716, 0.02013, 0.02613, 0.03485, 0.05221, 0.06197],
+        [0.00941, 0.01019, 0.01132, 0.01262, 0.01407, 0.01642, 0.01890, 0.02324, 0.03043, 0.04543, 0.07689, 0.25700],
+        [0.00941, 0.01019, 0.01132, 0.01262, 0.01407, 0.01642, 0.01890, 0.02324, 0.03043, 0.04543, 0.07689, 0.25700],
+        [0.00840, 0.00944, 0.01047, 0.01135, 0.01262, 0.01445, 0.01716, 0.02013, 0.02613, 0.03485, 0.05221, 0.06197],
+        [0.00750, 0.00870, 0.00942, 0.01057, 0.01214, 0.01384, 0.01613, 0.01870, 0.02401, 0.02953, 0.04069, 0.04647],
+        [0.00638, 0.00779, 0.00844, 0.00977, 0.01126, 0.01248, 0.01473, 0.01745, 0.02122, 0.02756, 0.03485, 0.03792]
+    ];
+
+    let playersData = {}, allEvents = [], startCell = null;
+    const draw = document.getElementById('drawCanvas'), ctxD = draw.getContext('2d');
+
+    function initGrid() {
+        const grid = document.getElementById('grid-layer');
+        grid.innerHTML = '';
+        for (let r = 0; r < 8; r++) {
+            for (let c = 0; c < 12; c++) {
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                let opacity = Math.min(xTMatrix[r][c] * 3, 0.6);
+                cell.style.backgroundColor = `rgba(255, 235, 59, ${opacity})`;
+                cell.innerText = xTMatrix[r][c].toFixed(3);
+                cell.onclick = (e) => handleInteraction(r, c, e);
+                grid.appendChild(cell);
+            }
+        }
+    }
+
+    function addPlayer() {
+        const name = document.getElementById('pName').value.trim();
+        if(name && !playersData[name]) {
+            playersData[name] = { xt: 0, count: 0, pZones: Array(8).fill().map(()=>Array(12).fill(0)), rZones: Array(8).fill().map(()=>Array(12).fill(0)) };
+            const opt = document.createElement('option'); opt.value = name; opt.text = name;
+            document.getElementById('playerList').add(opt);
+            document.getElementById('pName').value = '';
+        }
+    }
+
+    function handleInteraction(r, c, e) {
+        const player = document.getElementById('playerList').value;
+        if(!player) return;
+        const x = c * 70 + 35, y = r * 70 + 35;
+        if(!startCell) {
+            startCell = { r, c, x, y, val: xTMatrix[r][c] };
+            e.target.classList.add('active-start');
+            document.getElementById('status').innerText = "Step 2: Destination of pass";
+        } else {
+            const diff = xTMatrix[r][c] - startCell.val;
+            allEvents.push({ Player: player, sx: startCell.x, sy: startCell.y, ex: x, ey: y, xt: diff, sc: startCell.c, sr: startCell.r, ec: c, er: r });
+            playersData[player].xt += diff;
+            playersData[player].count++;
+            playersData[player].pZones[startCell.r][startCell.c]++;
+            playersData[player].rZones[r][c]++;
+            document.querySelectorAll('.cell').forEach(el => el.classList.remove('active-start'));
+            startCell = null;
+            document.getElementById('status').innerText = "Step 1: Start of pass";
+            redrawAll();
+        }
+    }
+
+    function redrawAll() {
+        ctxD.clearRect(0,0,840,560);
+        const active = document.getElementById('playerList').value;
+        if(!active) return;
+        allEvents.filter(ev => ev.Player === active).forEach(ev => {
+            const color = ev.xt >= 0 ? "#3fb950" : "#f85149";
+            ctxD.strokeStyle = color; ctxD.lineWidth = 3;
+            ctxD.beginPath(); ctxD.moveTo(ev.sx, ev.sy); ctxD.lineTo(ev.ex, ev.ey); ctxD.stroke();
+            const angle = Math.atan2(ev.ey - ev.sy, ev.ex - ev.sx);
+            ctxD.beginPath(); ctxD.moveTo(ev.ex, ev.ey);
+            ctxD.lineTo(ev.ex-12*Math.cos(angle-0.5), ev.ey-12*Math.sin(angle-0.5));
+            ctxD.lineTo(ev.ex-12*Math.cos(angle+0.5), ev.ey-12*Math.sin(angle+0.5));
+            ctxD.fillStyle = color; ctxD.fill();
+        });
+        document.getElementById('statsBox').innerHTML = `<b>${active}</b><br>Passes: ${playersData[active].count}<br>Total xT: ${playersData[active].xt.toFixed(4)}`;
+    }
+
+    function getTacticalZone(col) {
+        if (col <= 3) return "Defensive Third";
+        if (col <= 7) return "Middle Third";
+        return "Final Third";
+    }
+
+    function downloadImage(type) {
+        const player = document.getElementById('playerList').value || "Unknown";
+        const temp = document.createElement('canvas'); temp.width = 840; temp.height = 640;
+        const t = temp.getContext('2d');
+        t.fillStyle = "#0d1117"; t.fillRect(0,0,840,640);
+        
+        t.strokeStyle = "rgba(255,255,255,0.3)"; t.lineWidth = 2;
+        t.strokeRect(0, 50, 840, 560);
+        t.beginPath(); t.moveTo(420, 50); t.lineTo(420, 610); t.stroke();
+        t.beginPath(); t.arc(420, 330, 60, 0, Math.PI*2); t.stroke();
+        t.strokeRect(0, 190, 100, 280); t.strokeRect(740, 190, 100, 280);
+
+        t.font = "9px Arial";
+        for(let r=0; r<8; r++){
+            for(let c=0; c<12; c++){
+                let opacity = Math.min(xTMatrix[r][c] * 3, 0.3);
+                t.fillStyle = `rgba(255, 235, 59, ${opacity})`;
+                t.fillRect(c*70, r*70+50, 70, 70);
+                t.strokeStyle = "rgba(255,255,255,0.05)"; t.strokeRect(c*70, r*70+50, 70, 70);
+                t.fillStyle = "rgba(255,255,255,0.15)";
+                t.fillText(xTMatrix[r][c].toFixed(3), c*70+20, r*70+90);
+            }
+        }
+
+        if(type === 'pass_loc' || type === 'recv_loc') {
+            const zones = type === 'pass_loc' ? playersData[player].pZones : playersData[player].rZones;
+            const maxVal = Math.max(...zones.flat(), 1);
+            for(let r=0; r<8; r++){
+                for(let c=0; c<12; c++){
+                    if(zones[r][c] > 0){
+                        t.fillStyle = `rgba(231, 76, 60, ${zones[r][c]/maxVal})`;
+                        t.fillRect(c*70, r*70 + 50, 70, 70);
+                    }
+                }
+            }
+        } else {
+            allEvents.filter(ev => ev.Player === player).forEach(ev => {
+                const color = ev.xt >= 0 ? "#3fb950" : "#f85149";
+                t.strokeStyle = color; t.lineWidth = 4;
+                t.beginPath(); t.moveTo(ev.sx, ev.sy+50); t.lineTo(ev.ex, ev.ey+50); t.stroke();
+                const angle = Math.atan2(ev.ey - ev.sy, ev.ex - ev.sx);
+                t.beginPath(); t.moveTo(ev.ex, ev.ey+50);
+                t.lineTo(ev.ex-15*Math.cos(angle-0.5), ev.ey+50-15*Math.sin(angle-0.5));
+                t.lineTo(ev.ex-15*Math.cos(angle+0.5), ev.ey+50-15*Math.sin(angle+0.5));
+                t.fillStyle = color; t.fill();
+            });
+        }
+
+        t.fillStyle = "#58a6ff"; t.font = "bold 26px Segoe UI"; t.textAlign = "left";
+        t.fillText(`${player.toUpperCase()} | ${type.replace('_',' ').toUpperCase()}`, 20, 35);
+        t.textAlign = "center"; t.fillStyle = "rgba(255,255,255,0.8)"; t.font = "14px Segoe UI";
+        t.fillText("TacticalAnalysis.ir | Created by @SamNopasand", 420, 630);
+
+        const link = document.createElement('a');
+        link.download = `${player}_${type}.png`; link.href = temp.toDataURL("image/png"); link.click();
+    }
+
+    function exportMultiSheetExcel() {
+        const wb = XLSX.utils.book_new();
+        
+        // 1. شیت لیدربورد کلی
+        const summaryData = Object.keys(playersData).map(p => ({
+            Player: p, 
+            Total_Passes: playersData[p].count, 
+            Total_xT: playersData[p].xt.toFixed(5)
+        }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryData), "Leaderboard");
+
+        // 2. شیت آمار مناطق (کد جدید درخواستی)
+        const zoneStatsData = Object.keys(playersData).map(p => {
+            const pEvents = allEvents.filter(e => e.Player === p);
+            return {
+                Player: p,
+                Sent_Defensive: pEvents.filter(e => e.sc <= 3).length,
+                Sent_Middle: pEvents.filter(e => e.sc > 3 && e.sc <= 7).length,
+                Sent_Final: pEvents.filter(e => e.sc > 7).length,
+                Received_Defensive: pEvents.filter(e => e.ec <= 3).length,
+                Received_Middle: pEvents.filter(e => e.ec > 3 && e.ec <= 7).length,
+                Received_Final: pEvents.filter(e => e.ec > 7).length
+            };
+        });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(zoneStatsData), "Zone Statistics");
+        
+        // 3. شیت‌های اختصاصی هر بازیکن
+        Object.keys(playersData).forEach(p => {
+            let pData = allEvents.filter(e => e.Player === p).map(e => ({
+                From_Zone: getTacticalZone(e.sc),
+                To_Zone: getTacticalZone(e.ec),
+                xT_Value: parseFloat(e.xt.toFixed(5)),
+                Details: `Grid [${e.sc},${e.sr}] to [${e.ec},${e.er}]`
+            }));
+            
+            pData.push({ From_Zone: "---", To_Zone: "TOTAL xT", xT_Value: parseFloat(playersData[p].xt.toFixed(5)), Details: "" });
+            
+            if(pData.length > 1) {
+                const ws = XLSX.utils.json_to_sheet(pData);
+                XLSX.utils.book_append_sheet(wb, ws, p.substring(0,31));
+            }
+        });
+        
+        XLSX.writeFile(wb, "xT_Tactical_Report_v3.7.xlsx");
+    }
+
+    initGrid();
+</script>
+</body>
+</html>
